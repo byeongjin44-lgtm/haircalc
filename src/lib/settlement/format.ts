@@ -20,7 +20,7 @@ export function formatWon(amount: number): string {
   return `${amount.toLocaleString("ko-KR")}원`;
 }
 
-/** 부호를 항상 표시하는 금액 표기 (정액권 조정/환수처럼 +/-가 중요한 값에 사용). */
+/** 부호를 항상 표시하는 금액 표기 (월 조정처럼 +/-가 중요한 값에 사용). */
 export function formatSignedWon(amount: number): string {
   if (amount === 0) return "0원";
   const sign = amount > 0 ? "+" : "-";
@@ -32,14 +32,6 @@ export function formatManWon(amount: number): string {
   if (amount === 0) return "-";
   const man = Math.round((amount / 10_000) * 10) / 10;
   return `${man}만`;
-}
-
-/**
- * 정액권 등록 화면의 "보너스 빠른 선택" 계산. 실결제금액에 보너스율을 적용해
- * 사용가능금액을 원 단위 정수로 계산한다. bonusRate 자체는 UI 편의값일 뿐 저장되지 않는다.
- */
-export function applyBonusRate(paidAmount: number, bonusRate: number): number {
-  return Math.round(paidAmount * (1 + bonusRate));
 }
 
 /**

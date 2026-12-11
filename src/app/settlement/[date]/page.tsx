@@ -1,205 +1,98 @@
 "use client";
 
-import TransactionActions from "@/components/TransactionActions";
-import { transactionPayout } from "@/lib/settlement/transaction";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import {
-  CUSTOMER_TYPE_LABELS,
-  MEMBERSHIP_EVENT_TYPE_LABELS,
-  PAYMENT_TYPE_LABELS,
-  PREPAID_EVENT_TYPE_LABELS,
-  SERVICE_TYPE_LABELS,
-} from "@/lib/settlement/labels";
-import { formatSignedWon, formatWon } from "@/lib/settlement/format";
-import {
-  combineFullPeriodSummary,
-  filterByDate,
-  filterMembershipEventsByDate,
-  filterPrepaidEventsByDate,
-} from "@/lib/settlement/summary";
-import {
-  loadMembershipEvents,
-  loadMembershipPasses,
-  loadPrepaidEvents,
-  loadPrepaidPasses,
-  loadTransactions,
-} from "@/lib/settlement/storage";
-import type {
-  MembershipEvent,
-  MembershipPass,
-  PrepaidEvent,
-  PrepaidPass,
-  Transaction,
-} from "@/lib/settlement/types";
+import { useCallback, useEffect, useState } from "react";
+import TransactionActions from "@/components/TransactionActions";
+import { calculateMonth, estimateDay, isRecognized } from "@/lib/settlement/calc";
+import { formatWon } from "@/lib/settlement/format";
+import { KIND_LABELS, PAYMENT_LABELS } from "@/lib/settlement/labels";
+import { monthKeyOf } from "@/lib/settlement/month";
+import { getSettingsForMonth, listAdjustments, listTransactions } from "@/lib/settlement/storage";
+import type { SettlementSettings, Transaction } from "@/lib/settlement/types";
+
+interface DayData {
+  settings: SettlementSettings;
+  monthTransactions: Transaction[];
+  monthRate: number;
+}
+
+async function fetchDay(month: string): Promise<DayData> {
+  const [{ settings }, monthTransactions, adjustments] = await Promise.all([
+    getSettingsForMonth(month),
+    listTransactions(month),
+    listAdjustments(month),
+  ]);
+  const monthRate = calculateMonth(monthTransactions, adjustments, settings).appliedRate.rate;
+  return { settings, monthTransactions, monthRate };
+}
+
+function formatDateLabel(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const weekday = ["일", "월", "화", "수", "목", "금", "토"][new Date(y, m - 1, d).getDay()];
+  return `${m}월 ${d}일 (${weekday})`;
+}
 
 export default function DailyDetailPage() {
-  const params = useParams<{ date: string }>();
-  const date = params.date;
+  const { date } = useParams<{ date: string }>();
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const month = valid ? monthKeyOf(date) : "";
+  const [data, setData] = useState<DayData | null>(null);
 
-  const [transactions, setTransactions] = useState<Transaction[] | null>(null);
-  const [prepaidEvents, setPrepaidEvents] = useState<PrepaidEvent[] | null>(null);
-  const [prepaidPasses, setPrepaidPasses] = useState<PrepaidPass[]>([]);
-  const [membershipEvents, setMembershipEvents] = useState<MembershipEvent[] | null>(null);
-  const [membershipPasses, setMembershipPasses] = useState<MembershipPass[]>([]);
+  const load = useCallback(() => {
+    fetchDay(month).then(setData);
+  }, [month]);
 
   useEffect(() => {
-    (async () => {
-      const [
-        loadedTransactions,
-        loadedPrepaidEvents,
-        loadedPrepaidPasses,
-        loadedMembershipEvents,
-        loadedMembershipPasses,
-      ] = await Promise.all([
-        loadTransactions(),
-        loadPrepaidEvents(),
-        loadPrepaidPasses(),
-        loadMembershipEvents(),
-        loadMembershipPasses(),
-      ]);
-      // IndexedDB는 브라우저에서만 접근 가능해 마운트 이후에 읽어야 한다 (SSR 시 값이 없음).
+    if (valid) fetchDay(month).then(setData);
+  }, [valid, month]);
 
-      setTransactions(loadedTransactions);
-      setPrepaidEvents(loadedPrepaidEvents);
-      setPrepaidPasses(loadedPrepaidPasses);
-      setMembershipEvents(loadedMembershipEvents);
-      setMembershipPasses(loadedMembershipPasses);
-    })();
-  }, []);
+  if (!valid) return <p className="text-sm text-zinc-500">잘못된 날짜입니다.</p>;
+  if (!data) return <p className="text-sm text-zinc-400">불러오는 중...</p>;
 
-  if (!transactions || !prepaidEvents || !membershipEvents) {
-    return <p className="text-sm text-zinc-400">불러오는 중...</p>;
-  }
-
-  const dayTransactions = filterByDate(transactions, date).sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
-  const dayPrepaidEvents = filterPrepaidEventsByDate(prepaidEvents, date).sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
-  const dayMembershipEvents = filterMembershipEventsByDate(membershipEvents, date).sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
-  const summary = combineFullPeriodSummary(dayTransactions, dayPrepaidEvents, dayMembershipEvents);
-
-  function passLabelOf(event: PrepaidEvent): string {
-    const pass = prepaidPasses.find((p) => p.id === event.prepaidPassId);
-    return pass?.label || "정액권";
-  }
-
-  function membershipPassLabelOf(event: MembershipEvent): string {
-    const pass = membershipPasses.find((p) => p.id === event.membershipPassId);
-    return pass?.label || "회원권";
-  }
-
-  const hasAny =
-    dayTransactions.length > 0 || dayPrepaidEvents.length > 0 || dayMembershipEvents.length > 0;
+  const dayTx = data.monthTransactions.filter((tx) => tx.date === date);
+  const estimate = estimateDay(dayTx, data.settings, data.monthRate);
 
   return (
     <div className="flex flex-col gap-4">
-      <Link href="/settlement" className="text-sm text-zinc-500">
-        ← 월정산으로
-      </Link>
+      <Link href={`/settlement?month=${month}`} className="text-sm text-zinc-500">‹ 월정산</Link>
+      <h1 className="text-xl font-bold">{formatDateLabel(date)}</h1>
 
-      <h1 className="text-xl font-bold">{date}</h1>
-
-      <section className="grid grid-cols-2 gap-3 rounded-2xl bg-white p-5 shadow-sm">
-        <div>
-          <p className="text-xs text-zinc-500">당일 총매출</p>
-          <p className="mt-1 text-lg font-semibold">{formatWon(summary.totalAmount)}</p>
+      <section className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-white p-4 shadow-sm">
+          <p className="text-xs text-zinc-500">인정 매출</p>
+          <p className="mt-1 text-lg font-bold tabular-nums">{formatWon(estimate.recognizedSales)}</p>
         </div>
-        <div>
-          <p className="text-xs text-zinc-500">당일 예상 정산액</p>
-          <p className="mt-1 text-lg font-semibold">
-            {formatWon(summary.totalSettlementAmount)}
-          </p>
+        <div className="rounded-2xl bg-white p-4 shadow-sm">
+          <p className="text-xs text-zinc-500">정산 추정</p>
+          <p className="mt-1 text-lg font-bold tabular-nums">{formatWon(estimate.estimatedSettlement)}</p>
         </div>
       </section>
 
-      {!hasAny && (
-        <div className="rounded-2xl bg-white p-5 text-center text-sm text-zinc-400 shadow-sm">
-          이 날짜에 등록된 내역이 없습니다.
+      {dayTx.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 rounded-2xl bg-white p-8 text-center shadow-sm">
+          <p className="text-sm text-zinc-500">이 날 등록된 매출이 없어요.</p>
+          <Link href="/entry" className="min-h-[44px] rounded-xl bg-zinc-900 px-5 py-3 text-sm font-semibold text-white">매출 등록</Link>
         </div>
-      )}
-
-      {dayTransactions.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-zinc-500">일반 시술</p>
-          <ul className="flex flex-col gap-2">
-            {dayTransactions.map((tx) => (
-              <li key={tx.id} className="rounded-2xl bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  <span className="text-xs text-zinc-500">
-                    {CUSTOMER_TYPE_LABELS[tx.customerType]} ·{" "}
-                    {SERVICE_TYPE_LABELS[tx.serviceType]} ·{" "}
-                    {PAYMENT_TYPE_LABELS[tx.paymentType]}
-                  </span>
-                  <span className="font-semibold tabular-nums">{formatWon(tx.amount)}</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-xs text-zinc-500">
-                  <span>적용 인센티브율 {Math.round(tx.commissionRateSnapshot * 100)}%</span>
-                  <span>정산액 {formatWon(transactionPayout(tx))}</span>
-                </div>
-                <TransactionActions transaction={tx} onDeleted={() => setTransactions(prev => prev ? prev.filter(item => item.id !== tx.id) : prev)} />
-              {tx.memo && <p className="mt-1 text-xs text-zinc-400">{tx.memo}</p>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {dayPrepaidEvents.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-zinc-500">정액권</p>
-          <ul className="flex flex-col gap-2">
-            {dayPrepaidEvents.map((event) => (
-              <li key={event.id} className="rounded-2xl bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  <span className="truncate text-xs text-zinc-500">
-                    {passLabelOf(event)} · {PREPAID_EVENT_TYPE_LABELS[event.type]}
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {formatSignedWon(event.salesImpact)}
-                  </span>
-                </div>
-                {event.settlementImpact !== 0 && (
-                  <p className="mt-1 text-xs text-zinc-500">
-                    정산 {formatSignedWon(event.settlementImpact)}
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {dayTx.map((tx) => {
+            const recognized = isRecognized(tx, data.settings.prepaidRecognition);
+            return (
+              <li key={tx.id} className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 shadow-sm">
+                <div className="min-w-0">
+                  <p className="text-base font-bold tabular-nums">{formatWon(tx.amount)}</p>
+                  <p className="text-xs text-zinc-500">
+                    {KIND_LABELS[tx.kind]} · {PAYMENT_LABELS[tx.payment]}
+                    {!recognized && <span className="ml-1 text-zinc-400">(매출 제외)</span>}
                   </p>
-                )}
-                {event.memo && <p className="mt-1 text-xs text-zinc-400">{event.memo}</p>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {dayMembershipEvents.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-zinc-500">회원권</p>
-          <ul className="flex flex-col gap-2">
-            {dayMembershipEvents.map((event) => (
-              <li key={event.id} className="rounded-2xl bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  <span className="truncate text-xs text-zinc-500">
-                    {membershipPassLabelOf(event)} · {MEMBERSHIP_EVENT_TYPE_LABELS[event.type]}
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {formatSignedWon(event.salesImpact)}
-                  </span>
+                  {tx.memo && <p className="mt-0.5 truncate text-xs text-zinc-400">{tx.memo}</p>}
                 </div>
-                {event.settlementImpact !== 0 && (
-                  <p className="mt-1 text-xs text-zinc-500">
-                    정산 {formatSignedWon(event.settlementImpact)}
-                  </p>
-                )}
-                {event.memo && <p className="mt-1 text-xs text-zinc-400">{event.memo}</p>}
+                <TransactionActions transaction={tx} onDeleted={load} />
               </li>
-            ))}
-          </ul>
-        </section>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

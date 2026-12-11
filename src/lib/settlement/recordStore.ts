@@ -1,39 +1,27 @@
 // 저장소 추상화. IndexedDB(브라우저 실사용)와 메모리 스토어(테스트)가
-// 동일한 인터페이스를 구현해, migration.ts/backup.ts 로직을 Node 환경에서도
-// 실제 IndexedDB 없이 그대로 테스트할 수 있게 한다.
+// 동일한 인터페이스를 구현해, repository.ts/backup.ts 로직을 Node 환경에서도 테스트할 수 있게 한다.
 
 export type StoreName =
   | "settings"
+  | "monthSettings"
   | "transactions"
-  | "prepaidPasses"
-  | "prepaidEvents"
-  | "monthlyActualPayouts"
-  | "membershipPasses"
-  | "membershipEvents"
-  | "meta";
+  | "adjustments"
+  | "actualPayouts";
 
-/** 실제 정산 데이터가 들어있는 store (meta 제외). "IndexedDB가 비어있는가" 판단 등에 쓴다. */
-export const DATA_STORE_NAMES: readonly StoreName[] = [
+export const STORE_NAMES: readonly StoreName[] = [
   "settings",
+  "monthSettings",
   "transactions",
-  "prepaidPasses",
-  "prepaidEvents",
-  "monthlyActualPayouts",
-  "membershipPasses",
-  "membershipEvents",
+  "adjustments",
+  "actualPayouts",
 ];
-
-export const STORE_NAMES: readonly StoreName[] = [...DATA_STORE_NAMES, "meta"];
 
 export const STORE_KEY_PATHS: Record<StoreName, string> = {
   settings: "id",
+  monthSettings: "month",
   transactions: "id",
-  prepaidPasses: "id",
-  prepaidEvents: "id",
-  monthlyActualPayouts: "month",
-  membershipPasses: "id",
-  membershipEvents: "id",
-  meta: "key",
+  adjustments: "id",
+  actualPayouts: "month",
 };
 
 export interface RecordStore {

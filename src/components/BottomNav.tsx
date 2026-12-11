@@ -7,8 +7,7 @@ const NAV_ITEMS = [
   { href: "/", label: "홈", activePaths: ["/"] },
   { href: "/entry", label: "등록", activePaths: ["/entry"] },
   { href: "/settlement", label: "월정산", activePaths: ["/settlement"] },
-  { href: "/prepaid", label: "이용권", activePaths: ["/prepaid", "/membership"] },
-  { href: "/more", label: "더보기", activePaths: ["/more", "/history", "/settings"] },
+  { href: "/more", label: "더보기", activePaths: ["/more", "/settings"] },
 ] as const;
 
 function isPathActive(pathname: string, activePath: string): boolean {

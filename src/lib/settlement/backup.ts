@@ -1,67 +1,26 @@
-// 전체 데이터 JSON 백업/복원. 병합 복원은 지원하지 않는다 (전체 교체만).
+// v1 전체 데이터 JSON 백업/복원. 복원은 전체 교체만 지원한다 (병합 없음).
 
-import { createDefaultSettlementSettings } from "./engine.ts";
-import { DATA_STORE_NAMES, type RecordStore } from "./recordStore.ts";
-import { setMigrationFlag } from "./migration.ts";
-import type {
-  MembershipEvent,
-  MembershipPass,
-  MonthlyActualPayout,
-  PrepaidEvent,
-  PrepaidPass,
-  SettlementSettings,
-  Transaction,
-} from "./types.ts";
+import { STORE_KEY_PATHS, STORE_NAMES, type RecordStore, type StoreName } from "./recordStore.ts";
 
-export const BACKUP_VERSION = 1;
-// v2: membershipPasses/membershipEvents 필드 추가 (회원권 기능). 두 필드는 optional이라
-// schemaVersion 1(회원권 이전) 백업도 그대로 읽힌다 — validateBackup/restoreBackup 참고.
-export const SCHEMA_VERSION = 2;
+export const BACKUP_APP = "haircalc";
+export const BACKUP_FORMAT = "v1";
 
 export interface BackupData {
-  backupVersion: number;
-  schemaVersion: number;
+  app: typeof BACKUP_APP;
+  format: typeof BACKUP_FORMAT;
   exportedAt: string;
-  settings: SettlementSettings;
-  transactions: Transaction[];
-  prepaidPasses: PrepaidPass[];
-  prepaidEvents: PrepaidEvent[];
-  monthlyActualPayouts: MonthlyActualPayout[];
-  /** schemaVersion 1(회원권 이전) 백업에는 이 필드가 없다 — 없으면 빈 배열로 취급한다. */
-  membershipPasses?: MembershipPass[];
-  membershipEvents?: MembershipEvent[];
+  stores: Record<StoreName, unknown[]>;
 }
 
 export async function buildBackup(store: RecordStore): Promise<BackupData> {
-  const [
-    settings,
-    transactions,
-    prepaidPasses,
-    prepaidEvents,
-    monthlyActualPayouts,
-    membershipPasses,
-    membershipEvents,
-  ] = await Promise.all([
-    store.get<SettlementSettings>("settings", "default"),
-    store.getAll<Transaction>("transactions"),
-    store.getAll<PrepaidPass>("prepaidPasses"),
-    store.getAll<PrepaidEvent>("prepaidEvents"),
-    store.getAll<MonthlyActualPayout>("monthlyActualPayouts"),
-    store.getAll<MembershipPass>("membershipPasses"),
-    store.getAll<MembershipEvent>("membershipEvents"),
-  ]);
-
+  const entries = await Promise.all(
+    STORE_NAMES.map(async (name) => [name, await store.getAll(name)] as const)
+  );
   return {
-    backupVersion: BACKUP_VERSION,
-    schemaVersion: SCHEMA_VERSION,
+    app: BACKUP_APP,
+    format: BACKUP_FORMAT,
     exportedAt: new Date().toISOString(),
-    settings: settings ?? createDefaultSettlementSettings(),
-    transactions,
-    prepaidPasses,
-    prepaidEvents,
-    monthlyActualPayouts,
-    membershipPasses,
-    membershipEvents,
+    stores: Object.fromEntries(entries) as Record<StoreName, unknown[]>,
   };
 }
 
@@ -69,60 +28,34 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * 백업 JSON의 구조/버전을 검증한다. 여기를 통과하지 못하면 복원을 절대 진행하지 않는다.
- * 지금보다 높은 backupVersion/schemaVersion(미래 포맷)은 지원하지 않는 것으로 처리한다.
- */
+/** 구조 검증. 통과하지 못하면 복원하지 않는다. v0.1 백업 파일은 형식이 달라 거부된다. */
 export function validateBackup(data: unknown): data is BackupData {
   if (!isPlainObject(data)) return false;
-
-  if (typeof data.backupVersion !== "number" || data.backupVersion > BACKUP_VERSION) {
-    return false;
-  }
-  if (typeof data.schemaVersion !== "number" || data.schemaVersion > SCHEMA_VERSION) {
-    return false;
-  }
+  if (data.app !== BACKUP_APP || data.format !== BACKUP_FORMAT) return false;
   if (typeof data.exportedAt !== "string") return false;
-  if (!isPlainObject(data.settings)) return false;
-  if (!Array.isArray(data.transactions)) return false;
-  if (!Array.isArray(data.prepaidPasses)) return false;
-  if (!Array.isArray(data.prepaidEvents)) return false;
-  if (!Array.isArray(data.monthlyActualPayouts)) return false;
-  // 회원권 필드는 schemaVersion 1(회원권 이전) 백업에는 아예 없을 수 있다 — 없으면 통과,
-  // 있으면 반드시 배열이어야 한다 (손상된 값은 차단).
-  if (data.membershipPasses !== undefined && !Array.isArray(data.membershipPasses)) return false;
-  if (data.membershipEvents !== undefined && !Array.isArray(data.membershipEvents)) return false;
-
-  return true;
+  if (!isPlainObject(data.stores)) return false;
+  const stores = data.stores;
+  return STORE_NAMES.every((name) => {
+    const records = stores[name];
+    if (!Array.isArray(records)) return false;
+    const keyPath = STORE_KEY_PATHS[name];
+    return records.every((record) => isPlainObject(record) && typeof record[keyPath] === "string");
+  });
 }
 
-/** 전체 교체 복원. 기존 데이터를 전부 지우고 백업 내용으로 바꾼다 (병합 없음). */
 export async function restoreBackup(store: RecordStore, data: BackupData): Promise<void> {
-  for (const name of DATA_STORE_NAMES) {
+  for (const name of STORE_NAMES) {
     await store.clear(name);
   }
+  for (const name of STORE_NAMES) {
+    for (const record of data.stores[name]) {
+      await store.put(name, record);
+    }
+  }
+}
 
-  await store.put("settings", data.settings);
-  for (const tx of data.transactions) {
-    await store.put("transactions", tx);
+export async function wipeAll(store: RecordStore): Promise<void> {
+  for (const name of STORE_NAMES) {
+    await store.clear(name);
   }
-  for (const pass of data.prepaidPasses) {
-    await store.put("prepaidPasses", pass);
-  }
-  for (const event of data.prepaidEvents) {
-    await store.put("prepaidEvents", event);
-  }
-  for (const payout of data.monthlyActualPayouts) {
-    await store.put("monthlyActualPayouts", payout);
-  }
-  // 구버전(schemaVersion 1) 백업에는 이 필드가 없다 — 없으면 빈 배열로 정상 복원된다.
-  for (const pass of data.membershipPasses ?? []) {
-    await store.put("membershipPasses", pass);
-  }
-  for (const event of data.membershipEvents ?? []) {
-    await store.put("membershipEvents", event);
-  }
-
-  // 복원된 데이터는 legacy localStorage 마이그레이션 대상이 아니므로 완료 상태로 표시한다.
-  await setMigrationFlag(store);
 }

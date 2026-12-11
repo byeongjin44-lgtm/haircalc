@@ -5,12 +5,10 @@
 
 import { STORE_KEY_PATHS, STORE_NAMES, type RecordStore, type StoreName } from "./recordStore.ts";
 
-const DB_NAME = "haircalc";
-// v2: 회원권(membershipPasses/membershipEvents) object store 추가. 버전을 올려야
-// 기존 사용자의 브라우저에서도 onupgradeneeded가 다시 실행되어 새 store가 생성된다.
-// 기존 store는 `if (!db.objectStoreNames.contains(name))`로 건너뛰므로 기존 데이터는
-// 그대로 보존된다.
-const DB_VERSION = 2;
+// v1은 v0.1(DB "haircalc")과 데이터 모델이 완전히 달라 별도 DB를 쓴다.
+// v0.1 DB는 건드리지 않고 남겨두며, 더보기 화면에서 JSON으로 내려받을 수 있다 (legacy.ts).
+const DB_NAME = "haircalc-v1";
+const DB_VERSION = 1;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
