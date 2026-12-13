@@ -10,6 +10,7 @@ import { exportBackup, importBackup, validateBackup, wipeAllData } from "@/lib/s
 const LINKS = [
   { href: "/settings", label: "정산 설정", description: "인센티브율, 부가세, 카드수수료, 3.3%, 정액권" },
   { href: "/settings/guide", label: "사용 설명서", description: "설정 방법과 월말 검산하는 법" },
+  { href: "/privacy", label: "개인정보처리방침", description: "데이터는 이 기기에만 저장돼요" },
 ] as const;
 
 function downloadJson(data: unknown, filename: string) {
